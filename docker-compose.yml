@@ -1,0 +1,12 @@
+services:
+  longbridge_watch:
+    platform: linux/arm64
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: longbridge_watch:local
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      TZ: America/New_York

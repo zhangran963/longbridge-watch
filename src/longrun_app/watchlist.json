@@ -1,0 +1,8 @@
+{
+  "core": ["AAPL.US", "MSFT.US", "NVDA.US", "AMZN.US", "GOOG.US"],
+  "growth": ["TSLA.US", "META.US", "NFLX.US"],
+  "semis": ["INTC.US", "TSM.US", "AMD.US", "AVGO.US", "MU.US"],
+  "AI": ["NBIS.US", "CRWV.US", "IREN.US", "CIFR.US"],
+  "metal": ["NEM.US", "VALE.US", "BHP.US", "RIO.US"],
+  "rocket": ["ASTS.US", "RKLB.US"]
+}
