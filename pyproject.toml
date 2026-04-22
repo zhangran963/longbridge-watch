@@ -11,10 +11,12 @@ requires-python = ">=3.11"
 dependencies = [
   "httpx>=0.27,<1",
   "pydantic-settings>=2.0,<3",
+  "longbridge>=4.0.5",
+  "python-dotenv>=1.0.1"
 ]
 
 [project.scripts]
-longrun-worker = "longrun_app.main:main"
+longbridge-watch = "longrun_app.main:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

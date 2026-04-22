@@ -21,4 +21,4 @@ COPY src ./src
 RUN pip install --no-cache-dir .
 
 USER nobody
-ENTRYPOINT ["longrun-worker"]
+ENTRYPOINT ["longbridge-watch"]
