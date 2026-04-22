@@ -1,0 +1,16 @@
+{"ts": "2026-04-22T10:45:45Z", "level": "INFO", "logger": "longrun_app.notifiers.manager", "msg": "notification: enabled ['bark', 'telegram']"}
+{"ts": "2026-04-22T10:45:45Z", "level": "INFO", "logger": "longrun_app.worker", "msg": "loaded symbols count=23 watchlist=watchlist.json poll_interval_seconds=30.0"}
+{"ts": "2026-04-22T10:45:45Z", "level": "INFO", "logger": "longrun_app.main", "msg": "longrun-worker started poll_interval_seconds=30.0"}
+{"ts": "2026-04-22T10:45:45Z", "level": "INFO", "logger": "longrun_app.worker", "msg": "worker tick n=1"}
++----------+--------------------------------------------------------------------------------------------------+
+| HK       | LV1 Real-time Quotes                                                                             |
+|----------+--------------------------------------------------------------------------------------------------|
+| CN       | LV1 Real-time Quotes                                                                             |
+|----------+--------------------------------------------------------------------------------------------------|
+| US       | Nasdaq Basic                                                                                     |
+|----------+--------------------------------------------------------------------------------------------------|
+| USOption | You do not have access to the market's Open API data. Please visit the Quotes Store to purchase. |
++----------+--------------------------------------------------------------------------------------------------+
+{"ts": "2026-04-22T10:45:47Z", "level": "INFO", "logger": "longrun_app.worker", "msg": "quote_event", "event": "quote_raw_sample", "symbol": "AAPL.US", "last_done": 266.17, "prev_close": 273.05, "api_change_pct": null, "fallback_change_pct": -2.519685039370077, "trade_status": "TradeStatus.Normal"}
+{"ts": "2026-04-22T10:45:47Z", "level": "INFO", "logger": "longrun_app.worker", "msg": "quote_event", "event": "quote_symbol_debug", "symbol": "AAPL.US", "last_done": 266.17, "prev_close": 273.05, "api_change_pct": null, "fallback_change_pct": -2.519685039370077, "used_change_pct": -2.519685039370077, "threshold": -3.0}
+{"ts": "2026-04-22T10:45:47Z", "level": "INFO", "logger": "longrun_app.worker", "msg": "quote_event", "event": "cycle_summary", "symbols_total": 23, "hits_count": 4, "threshold": -3.0}

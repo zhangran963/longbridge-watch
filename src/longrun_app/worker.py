@@ -4,31 +4,30 @@
 约定：
 - 把「一轮要做的事」放在 run_cycle()（复杂时可拆私有方法或子模块）。
 - 需要推送时用 notify.broadcast(NotificationPayload(...))，不要直接请求 Bark/Telegram URL。
-- 若替换 ExampleWorker，请保留 build_worker(settings, notify) 作为装配入口，并在 main 中对接（或同步改 main）。
+- 若替换 ExampleWorker，请保留 build_worker(settings, notify, args) 作为装配入口，并在 main 中对接（或同步改 main）。
 """
 from __future__ import annotations
 
 import argparse
 import json
-import os
-import sys
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from dotenv import load_dotenv
 from longbridge.openapi import Config, QuoteContext
 
-
 import logging
-import time
-from dataclasses import dataclass, field
 
 from longrun_app.notifiers import NotificationPayload, NotificationService
 from longrun_app.settings import Settings
 
 logger = logging.getLogger(__name__)
+
+
+def log_quote_event(event: str, **fields: object) -> None:
+    """统一结构化事件日志入口；配合 LOG_JSON=true 可被 jq/rg 精确检索。"""
+    logger.info("quote_event", extra={"event": event, **fields})
 
 
 @dataclass
@@ -41,10 +40,16 @@ class ExampleWorkerState:
 
 @dataclass
 class ExampleWorker:
-    """模板示例 Worker：新项目可改名为 XxxWorker 或拆成多类，由 build_worker 返回。"""
 
     settings: Settings
+    args: argparse.Namespace
     notify: NotificationService
+    ctx: QuoteContext
+    symbols: list[str]
+    symbol_to_category: dict[str, list[str]]
+    category_order: dict[str, int]
+    symbol_order: dict[str, int]
+    run_once: bool = False
     state: ExampleWorkerState = field(default_factory=ExampleWorkerState)
 
     def run_cycle(self) -> None:
@@ -56,11 +61,16 @@ class ExampleWorker:
         self.state.tick_index += 1
         n = self.state.tick_index
 
-        # ---- 示例：假装在工作（替换为你的 API 请求、筛选、写库等） ----
-        logger.info("example tick n=%s", n)
-
-        deal_screen_decliners()
-        # ------------------------------------------------------------------
+        # logger.info("业务逻辑执行次数 n=%s", n)
+        deal_screen_decliners(
+            args=self.args,
+            notify=self.notify,
+            ctx=self.ctx,
+            symbols=self.symbols,
+            symbol_to_category=self.symbol_to_category,
+            category_order=self.category_order,
+            symbol_order=self.symbol_order,
+        )
 
         self.state.last_duration_ms = (time.perf_counter() - t0) * 1000
 
@@ -75,12 +85,60 @@ class ExampleWorker:
             )
 
 
-def build_worker(settings: Settings, notify: NotificationService) -> ExampleWorker:
+# (设置对象, 通知服务, CLI 参数) -> 工作对象
+def build_worker(
+    settings: Settings,
+    args: argparse.Namespace,
+    notify: NotificationService,
+) -> ExampleWorker:
     """
     装配 Worker：main 只依赖此函数，便于单测 mock 或换成别的实现类。
-    若引入数据库连接、HTTP 客户端等长生命周期对象，建议在此创建并注入 Worker。
+    CLI 由 main 调用 parse_args() 后传入，避免本函数再读 sys.argv。
     """
-    return ExampleWorker(settings=settings, notify=notify)
+    try:
+        key, secret, token = settings.longbridge_api_credentials()
+    except ValueError as exc:
+        raise RuntimeError(str(exc)) from exc
+
+    try:
+        symbols, symbol_to_category, category_order = load_watchlist(args.watchlist)
+        # symbols: 股票代码[str], 去重
+        # symbol_to_category: { 股票代码: 类型[] }
+        # category_order: 类型[], 类型的顺序
+    except Exception as exc:
+        raise RuntimeError(f"failed to load watchlist: {exc}") from exc
+
+    if not symbols:
+        raise RuntimeError("监听列表为空")
+
+    try:
+        # 创建行情上下文
+        ctx = QuoteContext(Config.from_apikey(key, secret, token))
+    except Exception as exc:
+        raise RuntimeError(f"初始化长桥行情上下文失败: {exc}") from exc
+
+    symbol_order = {s: i for i, s in enumerate(symbols)}
+
+    logger.info("symbols: %s", symbols)
+    logger.info("symbol_order: %s", symbol_order)
+    # logger.info(
+    #     "加载股票列表: 数量=%s 来源=%s 循环秒数=%s",
+    #     len(symbols),
+    #     args.watchlist,
+    #     settings.poll_interval_seconds,
+    # )
+
+    return ExampleWorker(
+        settings=settings,
+        args=args,
+        notify=notify,
+        ctx=ctx,
+        symbols=symbols,
+        symbol_to_category=symbol_to_category,
+        category_order=category_order,
+        symbol_order=symbol_order,
+        run_once=bool(args.once),
+    )
 
 
 
@@ -100,45 +158,6 @@ class Hit:
     change_pct: float
     timestamp_et: str
 
-# 解析命令行参数
-def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(
-        description="筛选美股盘前盘中下跌超过阈值的股票"
-    )
-    parser.add_argument(
-        "--watchlist",
-        default="watchlist.json",
-        help="指定标的池文件",
-    )
-    parser.add_argument(
-        "--threshold",
-        type=float,
-        default=-3.0,
-        help="下跌超过阈值",
-    )
-    parser.add_argument(
-        "--interval",
-        type=int,
-        default=10,
-        help="刷新间隔秒数",
-    )
-    parser.add_argument(
-        "--once",
-        action="store_true",
-        help="单次运行并退出",
-    )
-    parser.add_argument(
-        "--debug",
-        action="store_true",
-        help="每个周期打印一个原始报价对象以进行现场验证",
-    )
-    parser.add_argument(
-        "--debug-symbol",
-        default="",
-        help="打印一个符号的详细计算字段，例如NEM.US",
-    )
-    return parser.parse_args()
-
 
 def load_watchlist(path: str) -> tuple[list[str], dict[str, list[str]], dict[str, int]]:
     """
@@ -156,23 +175,28 @@ def load_watchlist(path: str) -> tuple[list[str], dict[str, list[str]], dict[str
         data = json.load(f)
 
     if not isinstance(data, dict) or not data:
-        raise ValueError("watchlist must be a non-empty JSON object of category -> symbol list")
+        raise ValueError(f"watchlist 是由 { 'category': symbol[] } 组成的json对象")
 
+    # 股票代码[str]
     flat_symbols: list[str] = []
+    # 类型[], 类型的顺序
     category_order: dict[str, int] = {}
+    # { 股票代码: 类型[] }
     symbol_to_category: dict[str, list[str]] = {}
 
     # enumerate 同时得到下标 idx 和 (分类名, 该分类下的列表)。
+    # idx: 索引数字; category: 分类名; symbols: 该分类下的列表;
     for idx, (category, symbols) in enumerate(data.items()):
         if not isinstance(symbols, list):
-            raise ValueError(f"category '{category}' must map to a list of symbols")
+            raise ValueError(f"类型 '{category}' 一定是list类型, 实际是{type(symbols)}")
+        
         category_order[category] = idx
         for raw in symbols:
             if not isinstance(raw, str):
-                raise ValueError(f"symbol under '{category}' must be string, got: {raw!r}")
+                raise ValueError(f"'{category}'下的股票代码一定得是string类型, 现在是: {raw!r}")
             symbol = raw.strip().upper()
             if not symbol.endswith(".US"):
-                raise ValueError(f"only US symbols are allowed, got: {symbol}")
+                raise ValueError(f"只能以.US结尾的股票代码: {symbol}")
             flat_symbols.append(symbol)
             # setdefault：若 symbol 还没有键，先设为 []，再 append 分类名。
             symbol_to_category.setdefault(symbol, []).append(category)
@@ -294,118 +318,117 @@ def print_hits(hits: list[Hit], threshold: float) -> None:
         )
 
 
-def deal_screen_decliners() -> int:
+def deal_screen_decliners(
+    args: argparse.Namespace,
+    notify: NotificationService,
+    ctx: QuoteContext,
+    symbols: list[str],
+    symbol_to_category: dict[str, list[str]],
+    category_order: dict[str, int],
+    symbol_order: dict[str, int],
+) -> None:
     """
-    程序入口。返回值给操作系统：0 正常结束，2 表示启动阶段配置/文件错误。
-
-    主循环逻辑：
+    单轮筛选逻辑：
       不在交易窗口 → 只打印提示，不请求行情；
       在窗口内 → ctx.quote(代码列表) 一次拉齐 → 逐只算跌幅 → 收集 Hit → 排序 → 打印。
     """
-    args = parse_args()
-    # 从当前工作目录下的 .env 加载 LONGBRIDGE_* 等变量（若文件存在）。
-    load_dotenv()
 
-    missing = [
-        key
-        for key in ("LONGBRIDGE_APP_KEY", "LONGBRIDGE_APP_SECRET", "LONGBRIDGE_ACCESS_TOKEN")
-        if not os.getenv(key)
-    ]
-    if missing:
-        print(
-            f"Missing env vars: {', '.join(missing)}\n"
-            "Please export credentials first.",
-            file=sys.stderr,
+    if not is_us_trading_window_now():
+        now_et = datetime.now(US_EASTERN).strftime("%Y-%m-%d %H:%M:%S %Z")
+        print(f"\n=== {now_et} ===")
+        logger.info("不在交易窗口")
+        return
+
+    # 一次请求带多个股票代码。
+    resp = ctx.quote(symbols)
+    # 建「代码 → 行情对象」的字典，后面按 watchlist 顺序遍历时 O(1) 查找。
+    quote_by_symbol = {}
+    for q in resp:
+        symbol = get_attr_or_key(q, "symbol")
+        if symbol:
+            quote_by_symbol[str(symbol)] = q
+
+    # 注: 空列表 [] -> False
+    # if args.debug and resp:
+    #     q0 = resp[0]
+    #     symbol0 = str(get_attr_or_key(q0, "symbol") or "")
+    #     log_quote_event(
+    #         "quote_raw_sample",
+    #         symbol=symbol0,
+    #         last_done=to_float(get_attr_or_key(q0, "last_done", "latest_price", "price")),
+    #         prev_close=to_float(get_attr_or_key(q0, "prev_close", "previous_close")),
+    #         api_change_pct=normalize_change_pct(q0),
+    #         fallback_change_pct=compute_change_pct_fallback(q0),
+    #         trade_status=str(get_attr_or_key(q0, "trade_status") or ""),
+    #     )
+
+    # 收集符合条件的股票
+    hits: list[Hit] = []
+    for symbol in symbols:
+        q = quote_by_symbol.get(symbol)
+        if q is None:
+            logger.warning("股票 %s 不存在", symbol)
+            continue
+        # 计算跌幅
+        change_pct = get_change_pct(q)
+
+        # [仅调试]有配置调试股票&匹配上时
+        if args.debug_symbol and symbol == args.debug_symbol.strip().upper():
+            dbg_last = get_attr_or_key(q, "last_done", "latest_price", "price")
+            dbg_prev = get_attr_or_key(q, "prev_close", "previous_close")
+            dbg_field = normalize_change_pct(q)
+            dbg_fallback = compute_change_pct_fallback(q)
+            log_quote_event(
+                "quote_symbol_debug",
+                symbol=symbol,
+                last_done=to_float(dbg_last),
+                prev_close=to_float(dbg_prev),
+                api_change_pct=dbg_field,
+                fallback_change_pct=dbg_fallback,
+                used_change_pct=change_pct,
+                threshold=args.threshold,
+            )
+
+        # 若 计算值>threshold, 跳过; 。
+        if change_pct is None or change_pct > args.threshold:
+            continue
+
+        for category in symbol_to_category.get(symbol, []):
+            hits.append(
+                Hit(
+                    category=category,
+                    order=category_order[category],
+                    symbol=symbol,
+                    last_price=get_last_price(q),
+                    change_pct=change_pct,
+                    timestamp_et=datetime.now(US_EASTERN).strftime("%H:%M:%S"),
+                )
+            )
+
+    # 先按分类在 JSON 中的顺序，再按该分类下列表中的代码顺序。
+    hits.sort(key=lambda x: (x.order, symbol_order.get(x.symbol, 10**9)))
+    log_quote_event(
+        "cycle_summary",
+        symbols_total=len(symbols),
+        hits_count=len(hits),
+        threshold=args.threshold,
+    )
+    print_hits(hits, args.threshold)
+
+    # 触发通知
+    if hits:
+        top_n = 10
+        lines = [
+            f"[{item.category}] {item.symbol} {item.change_pct:.2f}%"
+            for item in hits[:top_n]
+        ]
+        if len(hits) > top_n:
+            lines.append(f"... (+{len(hits) - top_n} more)")
+        body = "\n".join(lines)
+        # 预留：后续可在这里添加防刷屏（去重/冷却窗口）策略。
+        notify.broadcast(
+            NotificationPayload(
+                title=f"下跌提醒 ({len(hits)})",
+                body=body,
+            )
         )
-        return 2
-
-    try:
-        symbols, symbol_to_category, category_order = load_watchlist(args.watchlist)
-        # 每只票在去重列表里的下标，用于同一分类内按 watchlist 原始顺序排序。
-        symbol_order = {s: i for i, s in enumerate(symbols)}
-    except Exception as exc:
-        print(f"Failed to load watchlist: {exc}", file=sys.stderr)
-        return 2
-
-    if not symbols:
-        print("Watchlist is empty.", file=sys.stderr)
-        return 2
-
-    try:
-        # QuoteContext：行情上下文；Config.from_apikey_env() 从环境变量读三件套密钥。
-        ctx = QuoteContext(Config.from_apikey_env())
-    except Exception as exc:
-        print(f"Failed to initialize Longbridge quote context: {exc}", file=sys.stderr)
-        return 2
-
-    print(f"Loaded {len(symbols)} symbols from {args.watchlist}")
-    print(f"Refresh every {args.interval}s. Press Ctrl+C to stop.")
-
-    # 无限循环：每一轮叫一个「周期」。--once 时跑完一轮就 return。
-    while True:
-        try:
-            if not is_us_trading_window_now():
-                now_et = datetime.now(US_EASTERN).strftime("%Y-%m-%d %H:%M:%S %Z")
-                print(f"\n=== {now_et} ===")
-                print("Outside US premarket/regular hours. Skip this cycle.")
-            else:
-                # 一次请求带多个代码，比逐个请求更高效，也减少触发限频的概率。
-                resp = ctx.quote(symbols)
-                # 建「代码 → 行情对象」的字典，后面按 watchlist 顺序遍历时 O(1) 查找。
-                quote_by_symbol = {}
-                for q in resp:
-                    symbol = get_attr_or_key(q, "symbol")
-                    if symbol:
-                        quote_by_symbol[str(symbol)] = q
-
-                if args.debug and resp:
-                    print("DEBUG raw first quote:", resp[0])
-
-                hits: list[Hit] = []
-                for symbol in symbols:
-                    q = quote_by_symbol.get(symbol)
-                    if q is None:
-                        continue
-                    change_pct = get_change_pct(q)
-
-                    if args.debug_symbol and symbol == args.debug_symbol.strip().upper():
-                        dbg_last = get_attr_or_key(q, "last_done", "latest_price", "price")
-                        dbg_prev = get_attr_or_key(q, "prev_close", "previous_close")
-                        dbg_field = normalize_change_pct(q)
-                        dbg_fallback = compute_change_pct_fallback(q)
-                        print(
-                            f"DEBUG {symbol} | last_done={dbg_last} prev_close={dbg_prev} "
-                            f"field_pct={dbg_field} fallback_pct={dbg_fallback} used_pct={change_pct}"
-                        )
-
-                    # threshold 默认 -3.0：change_pct 要「小于等于」-3 才算大跌（例如 -3.5 命中）。
-                    if change_pct is None or change_pct > args.threshold:
-                        continue
-
-                    for category in symbol_to_category.get(symbol, []):
-                        hits.append(
-                            Hit(
-                                category=category,
-                                order=category_order[category],
-                                symbol=symbol,
-                                last_price=get_last_price(q),
-                                change_pct=change_pct,
-                                timestamp_et=datetime.now(US_EASTERN).strftime("%H:%M:%S"),
-                            )
-                        )
-
-                # 先按分类在 JSON 中的顺序，再按该分类下列表中的代码顺序。
-                hits.sort(key=lambda x: (x.order, symbol_order.get(x.symbol, 10**9)))
-                print_hits(hits, args.threshold)
-        except KeyboardInterrupt:
-            # 用户在终端按 Ctrl+C 时会抛出此异常，友好退出而不是打印一长串报错栈。
-            print("\nStopped by user.")
-            return 0
-        except Exception as exc:
-            # 网络抖动、API 临时错误等：打印警告但不退出进程，下一轮继续试。
-            print(f"\n[WARN] cycle failed: {exc}")
-            print("Will continue next cycle.")
-
-        if args.once:
-            return 0
-        time.sleep(args.interval)

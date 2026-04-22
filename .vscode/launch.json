@@ -1,0 +1,20 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "longbridge-watch (debug symbol)",
+      "type": "python",
+      "request": "launch",
+      "module": "longrun_app.main",
+      "cwd": "${workspaceFolder}",
+      "envFile": "${workspaceFolder}/.env",
+      "env": {
+        "PYTHONPATH": "${workspaceFolder}/src",
+        "LOG_JSON": "false"
+      },
+      "args": ["--once", "--threshold", "-3.0"],
+      "console": "integratedTerminal",
+      "justMyCode": true
+    }
+  ]
+}

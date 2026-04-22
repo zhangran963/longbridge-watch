@@ -1,4 +1,4 @@
-# longrun-worker
+# longbridge-watch
 
 面向 **ARM64 + Docker + 美东时区** 的长期运行 Python Worker 模板。  
 你只需要做两件事：
@@ -22,6 +22,7 @@
 
 - 入口：`src/longrun_app/main.py`
 - 业务骨架：`src/longrun_app/worker.py`
+- CLI 参数：`src/longrun_app/cli.py`（`argparse`）
 - 配置模型：`src/longrun_app/settings.py`
 - 通知封装：`src/longrun_app/notifiers/`
 
@@ -34,7 +35,7 @@
 ### Step 1. 准备环境
 
 ```bash
-cd longrun-worker
+cd longbridge_watch
 python3.12 --version
 cp .env.example .env
 ```
@@ -62,7 +63,7 @@ pip install -e .
 ### Step 4. 运行与观察
 
 ```bash
-longrun-worker
+longbridge-watch
 ```
 
 停止：`Ctrl + C`（触发优雅退出）。
@@ -121,10 +122,10 @@ docker compose version
 
 ### Step 2. 上传代码并准备配置
 
-将项目放到服务器目录（示例 `/opt/longrun-worker`），然后：
+将项目放到服务器目录（示例 `/opt/longbridge_watch`），然后：
 
 ```bash
-cd /opt/longrun-worker
+cd /opt/longbridge_watch
 cp .env.example .env
 ```
 
@@ -144,8 +145,8 @@ docker compose up -d --build
 
 ```bash
 docker compose ps
-docker compose logs -f longrun-worker
-docker compose exec longrun-worker date
+docker compose logs -f longbridge_watch
+docker compose exec longbridge_watch date
 ```
 
 你应看到：
@@ -154,28 +155,45 @@ docker compose exec longrun-worker date
 - 持续 tick 日志
 - 时区为美东（EST/EDT）
 
-### Step 5. 更新发布
+### Step 5. 更新发布（GitHub 同步后）
 
-代码更新后：
+当你已把新代码推送到 GitHub，在 Oracle 上更新并发布：
 
 ```bash
+cd /opt/longbridge_watch
+git pull --ff-only
 docker compose up -d --build
 ```
 
-如果改了依赖且想确保干净重建：
+若依赖变化较大，建议干净重建：
 
 ```bash
+cd /opt/longbridge_watch
+git pull --ff-only
 docker compose build --no-cache
 docker compose up -d
 ```
 
-### Step 6. 停止与回滚
+### Step 6. 停止 / 启动 / 重启
+
+```bash
+# 停止并保留容器网络
+docker compose stop
+
+# 启动已停止服务
+docker compose start
+
+# 重启服务
+docker compose restart
+```
+
+若要彻底移除容器与网络：
 
 ```bash
 docker compose down
 ```
 
-回滚建议：保留上一个稳定版本目录或镜像 tag，出问题时切回旧版本再 `up -d`。
+回滚建议：保留上一个稳定版本目录或镜像 tag，出问题时切回旧版本再 `up -d --build`。
 
 ---
 
@@ -190,6 +208,41 @@ docker compose down
 | `BARK_DEVICE_KEY`         | 空                 | Bark key，空则禁用 Bark                 |
 | `TELEGRAM_BOT_TOKEN`      | 空                 | Telegram bot token                      |
 | `TELEGRAM_CHAT_ID`        | 空                 | Telegram chat id（需与 token 同时配置） |
+| `LONGBRIDGE_APP_KEY`      | 空                 | 长桥 OpenAPI，与下两项同时配置         |
+| `LONGBRIDGE_APP_SECRET`   | 空                 | 长桥 OpenAPI                            |
+| `LONGBRIDGE_ACCESS_TOKEN` | 空                 | 长桥 OpenAPI                            |
+
+---
+
+## 结构化调试日志（推荐）
+
+当你需要精确排查某个 symbol（例如 `AAPL.US`）时，建议启用 JSON 行日志并配合调试参数：
+
+```bash
+LOG_JSON=true longbridge-watch --debug --debug-symbol AAPL.US
+```
+
+运行后会输出固定格式的事件日志（`msg=quote_event` + `event=...`），常见事件：
+
+- `quote_raw_sample`：每轮第一条行情的关键字段抽样（不再打印整段原始对象）
+- `quote_symbol_debug`：指定 `--debug-symbol` 的计算细节
+- `cycle_summary`：每轮汇总（标的总数、命中数、阈值）
+
+示例筛选命令：
+
+```bash
+# 只看 AAPL 的调试事件
+rg '"event":"quote_symbol_debug".*"symbol":"AAPL.US"' run.log
+
+# 只看每轮汇总
+rg '"event":"cycle_summary"' run.log
+```
+
+若安装了 `jq`，查询会更直观：
+
+```bash
+jq 'select(.event=="quote_symbol_debug" and .symbol=="AAPL.US")' run.log
+```
 
 ---
 
@@ -212,13 +265,14 @@ docker compose down
 ## 项目结构
 
 ```text
-longrun-worker/
+longbridge_watch/
 ├── Dockerfile
 ├── docker-compose.yml
 ├── pyproject.toml
 ├── .env.example
 └── src/longrun_app/
     ├── main.py
+    ├── cli.py
     ├── settings.py
     ├── worker.py
     ├── signals.py
@@ -234,7 +288,7 @@ longrun-worker/
 A: 避免跨架构带来的兼容与性能问题，与你的 Mac 和 Oracle 环境一致。
 
 **Q: 日志在哪里看？**  
-A: `docker compose logs -f longrun-worker`。
+A: `docker compose logs -f longbridge_watch`。
 
 **Q: 容器访问外网失败怎么办？**  
 A: 检查服务器网络策略/代理设置；必要时在 compose 增加 `HTTP_PROXY`/`HTTPS_PROXY`。

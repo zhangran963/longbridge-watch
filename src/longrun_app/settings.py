@@ -33,3 +33,37 @@ class Settings(BaseSettings):
     bark_device_key: str | None = Field(default=None, description="Bark device key，空则禁用")
     telegram_bot_token: str | None = Field(default=None, description="Telegram Bot Token")
     telegram_chat_id: str | None = Field(default=None, description="Telegram chat_id")
+    longbridge_app_key: str | None = Field(
+        default=None,
+        description="长桥 OpenAPI App Key（环境变量 LONGBRIDGE_APP_KEY）",
+    )
+    longbridge_app_secret: str | None = Field(
+        default=None,
+        description="长桥 OpenAPI App Secret（环境变量 LONGBRIDGE_APP_SECRET）",
+    )
+    longbridge_access_token: str | None = Field(
+        default=None,
+        description="长桥 OpenAPI Access Token（环境变量 LONGBRIDGE_ACCESS_TOKEN）",
+    )
+
+    def longbridge_api_credentials(self) -> tuple[str, str, str]:
+        """
+        返回已 strip 的长桥三件套；任一项缺失则抛 ValueError（便于在装配层转为 RuntimeError）。
+        """
+        key = (self.longbridge_app_key or "").strip()
+        secret = (self.longbridge_app_secret or "").strip()
+        token = (self.longbridge_access_token or "").strip()
+        missing = [
+            name
+            for name, val in (
+                ("LONGBRIDGE_APP_KEY", key),
+                ("LONGBRIDGE_APP_SECRET", secret),
+                ("LONGBRIDGE_ACCESS_TOKEN", token),
+            )
+            if not val
+        ]
+        if missing:
+            raise ValueError(
+                f"missing longbridge credentials: {', '.join(missing)}"
+            )
+        return key, secret, token

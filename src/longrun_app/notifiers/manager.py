@@ -15,21 +15,22 @@ class NotificationService:
     """组合多个 Notifier：业务只依赖本类，不直接碰 Bark/Telegram。"""
 
     def __init__(self, notifiers: Sequence[Notifier]) -> None:
-        self._notifiers = list(notifiers)
+        # 通知对象列表
+        self._notifiers = list[Notifier](notifiers)
 
     @classmethod
     def from_settings(cls, settings: Settings) -> NotificationService:
         channels: list[Notifier] = []
+        # bark通知对象
         b = build_bark_notifier(settings.bark_device_key)
         if b is not None:
             channels.append(b)
+        # telegram通知对象
         t = build_telegram_notifier(settings.telegram_bot_token, settings.telegram_chat_id)
         if t is not None:
             channels.append(t)
         if not channels:
-            logger.info("notification: no channels configured (bark/telegram disabled)")
-        else:
-            logger.info("notification: enabled %s", [c.name for c in channels])
+            logger.info("通知未启用")
         return cls(channels)
 
     def broadcast(self, payload: NotificationPayload) -> None:
